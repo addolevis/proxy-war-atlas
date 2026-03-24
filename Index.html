@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>Proxy War Atlas | Live OSINT</title>
+    <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;900&family=EB+Garamond&display=swap" rel="stylesheet">
+    <style>
+        /* Modern CSS Variables for easy styling */
+        :root { --red: #8B0000; --bg: #F5EFE0; --dark: #1a0a04; --gold: #c49a28; }
+        body { background: var(--bg); color: var(--dark); font-family: 'EB Garamond', serif; margin: 0; }
+        header { background: var(--dark); color: white; text-align: center; padding: 2rem; border-bottom: 5px solid var(--red); }
+        h1 { font-family: 'Playfair Display', serif; font-size: 3rem; margin: 0; letter-spacing: -1px; }
+        #map-container { width: 100%; height: 50vh; background: #b8ccdc; border-bottom: 2px solid var(--dark); }
+        .main-layout { display: flex; flex-wrap: wrap; }
+        #sidebar { width: 350px; padding: 20px; border-right: 1px solid #ccc; }
+        #detail-pane { flex: 1; padding: 40px; min-width: 300px; display: none; }
+        .region-card { padding: 15px; border: 1px solid #ddd; margin-bottom: 10px; cursor: pointer; transition: 0.2s; }
+        .region-card:hover { background: #eee; border-color: var(--red); }
+        .tab-btn { padding: 10px 20px; cursor: pointer; border: none; background: #ddd; margin-right: 5px; }
+        .tab-btn.active { background: var(--dark); color: white; }
+        .dispatch-item { padding: 15px; border-bottom: 1px solid #ccc; }
+        .dispatch-title { font-weight: bold; font-size: 1.1rem; margin-bottom: 5px; }
+        .dispatch-meta { font-size: 0.85rem; color: #666; font-style: italic; }
+        #dispatch-status { padding: 20px; text-align: center; color: var(--red); font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<header>
+    <h1>Proxy War Atlas</h1>
+    <p>Live Conflict Analysis & Global Security Feed</p>
+</header>
+
+<div id="map-container"></div>
+
+<div class="main-layout">
+    <div id="sidebar">
+        <h3>Theaters of Conflict</h3>
+        <div id="region-list"></div>
+    </div>
+    <div id="detail-pane">
+        <h2 id="d-name" style="font-family: 'Playfair Display'; font-size: 2.5rem; margin-top:0;"></h2>
+        <div class="tabs">
+            <button class="tab-btn active" onclick="showTab('analysis')">Analysis</button>
+            <button class="tab-btn" onclick="showTab('dispatches')">Live Dispatches</button>
+        </div>
+        <div id="tab-content" style="margin-top:20px;">
+            <div id="pane-analysis"></div>
+            <div id="pane-dispatches" style="display:none;"></div>
+        </div>
+    </div>
+</div>
+
+<script>
+    const REGIONS = [
+        {slug:"ukraine", name:"Ukraine", lat:48, lng:31, color:"#8B0000", info:"A full-scale war of attrition testing NATO vs Russia."},
+        {slug:"gaza", name:"Gaza Strip", lat:31.3, lng:34.3, color:"#B83232", info:"Regional escalation point involving Israel and Iranian proxies."},
+        {slug:"sudan", name:"Sudan", lat:15, lng:30, color:"#8B0000", info:"Civil war between SAF and RSF creating massive displacement."},
+        {slug:"yemen", name:"Yemen", lat:15.5, lng:48, color:"#C06010", info:"Houthi movement impacting global Red Sea trade routes."}
+    ];
+
+    let selected = null;
+
+    // Build Map
+    const width = document.getElementById('map-container').offsetWidth;
+    const height = document.getElementById('map-container').offsetHeight;
+    const svg = d3.select("#map-container").append("svg").attr("viewBox", `0 0 ${width} ${height}`);
+    
+    d3.json("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json").then(data => {
+        const projection = d3.geoNaturalEarth1().scale(width/5).translate([width/2, height/2]);
+        const path = d3.geoPath(projection);
+        
+        svg.append("path").datum(d3.geoGraticule()).attr("d", path).attr("fill", "none").attr("stroke", "#ccc");
+        svg.selectAll("path.country").data(d3.geoWebMercator ? [] : d3.geoWebMercator ? [] : topojson.feature(data, data.objects.countries).features)
+           .enter().append("path").attr("d", path).attr("fill", "#d4c8a8").attr("stroke", "#fff");
+
+        svg.selectAll("circle").data(REGIONS).enter().append("circle")
+           .attr("cx", d => projection([d.lng, d.lat])[0])
+           .attr("cy", d => projection([d.lng, d.lat])[1])
+           .attr("r", 8).attr("fill", d => d.color).style("cursor", "pointer")
+           .on("click", (e, d) => selectRegion(d));
+    });
+
+    // Build Sidebar
+    const list = d3.select("#region-list");
+    REGIONS.forEach(r => {
+        list.append("div").attr("class", "region-card").text(r.name).on("click", () => selectRegion(r));
+    });
+
+    function selectRegion(r) {
+        selected = r;
+        document.getElementById("detail-pane").style.display = "block";
+        document.getElementById("d-name").innerText = r.name;
+        document.getElementById("pane-analysis").innerText = r.info;
+        showTab('analysis');
+    }
+
+    function showTab(type) {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.innerText.toLowerCase().includes(type)));
+        document.getElementById("pane-analysis").style.display = type === 'analysis' ? 'block' : 'none';
+        document.getElementById("pane-dispatches").style.display = type === 'dispatches' ? 'block' : 'none';
+        if(type === 'dispatches') fetchDispatches();
+    }
+
+    async function fetchDispatches() {
+        const container = document.getElementById("pane-dispatches");
+        container.innerHTML = `<div id="dispatch-status">Searching the web for latest ${selected.name} news...</div>`;
+        
+        try {
+            const res = await fetch(`/api/dispatches?slug=${selected.slug}`);
+            const news = await res.json();
+            
+            container.innerHTML = news.map(n => `
+                <div class="dispatch-item">
+                    <div class="dispatch-meta">${n.source} • ${n.date}</div>
+                    <div class="dispatch-title">${n.title}</div>
+                </div>
+            `).join("");
+        } catch (e) {
+            container.innerHTML = "<div id='dispatch-status'>Error loading news. Ensure API key is set in Vercel.</div>";
+        }
+    }
+</script>
+</body>
+</html>
